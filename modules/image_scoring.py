@@ -9,10 +9,39 @@ from typing import Any
 cv2 = importlib.import_module("cv2")
 import numpy as np  # pyright: ignore[reportMissingImports]  # pylint: disable=import-error
 
-_CASCADE_DIR = Path(cv2.data.haarcascades)  # pylint: disable=no-member
-_FACE_CASCADE = cv2.CascadeClassifier(str(_CASCADE_DIR / "haarcascade_frontalface_default.xml"))  # pylint: disable=no-member
-_EYE_CASCADE = cv2.CascadeClassifier(str(_CASCADE_DIR / "haarcascade_eye.xml"))  # pylint: disable=no-member
-_SMILE_CASCADE = cv2.CascadeClassifier(str(_CASCADE_DIR / "haarcascade_smile.xml"))  # pylint: disable=no-member
+
+def _load_cascade(filename: str) -> Any:
+    """Safely load an OpenCV Haar cascade from cv2.data or local repo fallbacks."""
+    cascade_cls = getattr(cv2, "CascadeClassifier", None)
+    if cascade_cls is None:
+        return None
+
+    candidates: list[Path] = []
+    cv2_data = getattr(cv2, "data", None)
+    haarcascades_dir = getattr(cv2_data, "haarcascades", None) if cv2_data else None
+    if haarcascades_dir:
+        candidates.append(Path(haarcascades_dir) / filename)
+
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates.extend(
+        [
+            repo_root / "assets" / filename,
+            Path(__file__).resolve().parent / filename,
+        ]
+    )
+
+    for xml_path in candidates:
+        if xml_path.exists():
+            cascade = cascade_cls(str(xml_path))
+            if cascade is not None and not cascade.empty():
+                return cascade
+
+    return None
+
+
+_FACE_CASCADE = _load_cascade("haarcascade_frontalface_default.xml")
+_EYE_CASCADE = _load_cascade("haarcascade_eye.xml")
+_SMILE_CASCADE = _load_cascade("haarcascade_smile.xml")
 
 
 def get_sharpness_metrics(
@@ -90,7 +119,7 @@ def get_face_and_expression_metrics(
     blur_threshold: float = 100.0,
 ) -> dict[str, Any]:
     """Detect faces, approximate eye visibility, and flag unusual expression/blink."""
-    if _FACE_CASCADE.empty():
+    if _FACE_CASCADE is None or _FACE_CASCADE.empty():
         return {
             "faces": 0,
             "face_box": None,
@@ -126,7 +155,7 @@ def get_face_and_expression_metrics(
     face_sharpness = float(cv2.Laplacian(face_gray, cv2.CV_64F).var())  # pylint: disable=no-member
 
     eyes_count = 0
-    if not _EYE_CASCADE.empty():
+    if _EYE_CASCADE is not None and not _EYE_CASCADE.empty():
         upper_face = face_gray[0 : max(1, int(h * 0.65)), :]
         eyes = _EYE_CASCADE.detectMultiScale(
             upper_face,
@@ -137,7 +166,7 @@ def get_face_and_expression_metrics(
         eyes_count = len(eyes)
 
     smile_detected = False
-    if not _SMILE_CASCADE.empty():
+    if _SMILE_CASCADE is not None and not _SMILE_CASCADE.empty():
         lower_face = face_gray[int(h * 0.45) : h, :]
         smiles = _SMILE_CASCADE.detectMultiScale(
             lower_face,
